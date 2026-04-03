@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    h1 { text-align: center; margin-bottom: 20px; color: #00d4ff; }
+
+    /* Login */
+    #login-screen { display: flex; justify-content: center; align-items: center; min-height: 80vh; }
+    .login-box { background: #16213e; padding: 40px; border-radius: 12px; width: 350px; text-align: center; }
+    .login-box h2 { margin-bottom: 20px; color: #00d4ff; }
+    .login-box input { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #333; border-radius: 6px; background: #0f3460; color: #fff; font-size: 14px; }
+    .login-box button { width: 100%; padding: 12px; margin-top: 15px; border: none; border-radius: 6px; background: #00d4ff; color: #1a1a2e; font-size: 16px; font-weight: bold; cursor: pointer; }
+    .login-box button:hover { background: #00b8d4; }
+    .error-msg { color: #ff6b6b; margin-top: 10px; font-size: 14px; }
+
+    /* Dashboard */
+    #dashboard { display: none; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .header h1 { margin: 0; }
+    .logout-btn { padding: 8px 20px; border: none; border-radius: 6px; background: #e94560; color: #fff; cursor: pointer; font-size: 14px; }
+
+    /* Register Device Form */
+    .register-section { background: #16213e; padding: 20px; border-radius: 12px; margin-bottom: 20px; }
+    .register-section h3 { margin-bottom: 15px; color: #00d4ff; }
+    .form-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .form-row input, .form-row select { flex: 1; min-width: 150px; padding: 10px; border: 1px solid #333; border-radius: 6px; background: #0f3460; color: #fff; }
+    .form-row button { padding: 10px 25px; border: none; border-radius: 6px; background: #00d4ff; color: #1a1a2e; font-weight: bold; cursor: pointer; white-space: nowrap; }
+    .form-row button:hover { background: #00b8d4; }
+
+    /* Device Cards */
+    .devices-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 15px; }
+    .device-card { background: #16213e; border-radius: 12px; padding: 20px; border: 1px solid #0f3460; }
+    .device-card h3 { color: #00d4ff; margin-bottom: 5px; }
+    .device-info { font-size: 13px; color: #888; margin-bottom: 12px; }
+    .device-info span { margin-right: 15px; }
+
+    .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .status-item { background: #0f3460; padding: 10px; border-radius: 6px; text-align: center; }
+    .status-label { font-size: 11px; color: #888; text-transform: uppercase; margin-bottom: 4px; }
+    .status-value { font-size: 18px; font-weight: bold; }
+    .status-value.on { color: #4ade80; }
+    .status-value.off { color: #ff6b6b; }
+    .status-value.temp { color: #fbbf24; }
+
+    .relay-controls { display: flex; gap: 8px; margin-top: 12px; }
+    .relay-btn { flex: 1; padding: 8px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; }
+    .relay-btn.on-btn { background: #4ade80; color: #1a1a2e; }
+    .relay-btn.off-btn { background: #ff6b6b; color: #fff; }
+    .relay-btn:hover { opacity: 0.85; }
+
+    .no-devices { text-align: center; color: #888; padding: 40px; font-size: 16px; }
+    .success-msg { color: #4ade80; margin-top: 10px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="login-screen">
+    <div class="login-box">
+      <h2>Admin Login</h2>
+      <input type="text" id="username" placeholder="Username">
+      <input type="password" id="password" placeholder="Password">
+      <button onclick="login()">Login</button>
+      <div class="error-msg" id="login-error"></div>
+    </div>
+  </div>
+
+  <div id="dashboard">
+    <div class="container">
+      <div class="header">
+        <h1>Admin Dashboard</h1>
+        <button class="logout-btn" onclick="logout()">Logout</button>
+      </div>
+
+      <div class="register-section">
+        <h3>Register New Device</h3>
+        <div class="form-row">
+          <input type="text" id="reg-deviceId" placeholder="Device ID (e.g. ESP_001)">
+          <input type="text" id="reg-name" placeholder="Device Name">
+          <input type="text" id="reg-ip" placeholder="IP Address">
+          <select id="reg-area">
+            <option value="">No Area</option>
+          </select>
+          <button onclick="registerDevice()">Register</button>
+        </div>
+        <div id="register-msg"></div>
+      </div>
+
+      <div class="devices-grid" id="devices-grid">
+        <div class="no-devices">Loading devices...</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    let token = localStorage.getItem('adminToken');
+    let socket = null;
+
+    if (token) showDashboard();
+
+    async function login() {
+      const username = document.getElementById('username').value;
+      const password = document.getElementById('password').value;
+      const errorEl = document.getElementById('login-error');
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          errorEl.textContent = data.message || 'Login failed';
+          return;
+        }
+
+        token = data.token;
+        localStorage.setItem('adminToken', token);
+        showDashboard();
+      } catch (e) {
+        errorEl.textContent = 'Connection error';
+      }
+    }
+
+    function logout() {
+      token = null;
+      localStorage.removeItem('adminToken');
+      if (socket) socket.disconnect();
+      document.getElementById('login-screen').style.display = 'flex';
+      document.getElementById('dashboard').style.display = 'none';
+    }
+
+    async function showDashboard() {
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('dashboard').style.display = 'block';
+
+      socket = io();
+      socket.on('connect', () => socket.emit('register-mobile'));
+      socket.on('device-update', (data) => updateDeviceCard(data));
+
+      await loadAreas();
+      await loadDevices();
+    }
+
+    async function loadAreas() {
+      try {
+        const res = await fetch('/api/admin/areas', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const areas = await res.json();
+          const select = document.getElementById('reg-area');
+          select.innerHTML = '<option value="">No Area</option>';
+          areas.forEach(a => {
+            select.innerHTML += `<option value="${a.id}">${a.name}</option>`;
+          });
+        }
+      } catch (e) {}
+    }
+
+    async function loadDevices() {
+      try {
+        const res = await fetch('/api/admin/devices', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const devices = await res.json();
+          renderDevices(devices);
+        }
+      } catch (e) {}
+    }
+
+    function renderDevices(devices) {
+      const grid = document.getElementById('devices-grid');
+      if (devices.length === 0) {
+        grid.innerHTML = '<div class="no-devices">No devices registered yet</div>';
+        return;
+      }
+
+      grid.innerHTML = devices.map(d => `
+        <div class="device-card" id="device-${d.device_id}">
+          <h3>${d.name || d.device_id}</h3>
+          <div class="device-info">
+            <span>ID: ${d.device_id}</span>
+            <span>IP: ${d.ip_address || 'N/A'}</span>
+            <span>Last: ${d.last_seen ? new Date(d.last_seen).toLocaleTimeString() : 'Never'}</span>
+          </div>
+          <div class="status-grid">
+            <div class="status-item">
+              <div class="status-label">Button 1</div>
+              <div class="status-value ${d.button1_state ? 'on' : 'off'}">${d.button1_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Button 2</div>
+              <div class="status-value ${d.button2_state ? 'on' : 'off'}">${d.button2_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Button 3</div>
+              <div class="status-value ${d.button3_state ? 'on' : 'off'}">${d.button3_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Button 4</div>
+              <div class="status-value ${d.button4_state ? 'on' : 'off'}">${d.button4_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Button 5</div>
+              <div class="status-value ${d.button5_state ? 'on' : 'off'}">${d.button5_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Button 6</div>
+              <div class="status-value ${d.button6_state ? 'on' : 'off'}">${d.button6_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Relay 1</div>
+              <div class="status-value ${d.relay1_state ? 'on' : 'off'}">${d.relay1_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Relay 2</div>
+              <div class="status-value ${d.relay2_state ? 'on' : 'off'}">${d.relay2_state ? 'ON' : 'OFF'}</div>
+            </div>
+            <div class="status-item" style="grid-column: span 2;">
+              <div class="status-label">Temperature</div>
+              <div class="status-value temp">${d.temperature != null ? d.temperature.toFixed(1) + '°C' : 'N/A'}</div>
+            </div>
+          </div>
+          <div class="relay-controls">
+            <button class="relay-btn on-btn" onclick="toggleRelay('${d.device_id}', 1, true)">Relay 1 ON</button>
+            <button class="relay-btn off-btn" onclick="toggleRelay('${d.device_id}', 1, false)">Relay 1 OFF</button>
+          </div>
+          <div class="relay-controls">
+            <button class="relay-btn on-btn" onclick="toggleRelay('${d.device_id}', 2, true)">Relay 2 ON</button>
+            <button class="relay-btn off-btn" onclick="toggleRelay('${d.device_id}', 2, false)">Relay 2 OFF</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function updateDeviceCard(data) {
+      const card = document.getElementById(`device-${data.deviceId}`);
+      if (!card) {
+        loadDevices();
+        return;
+      }
+
+      if (data.button1 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[0];
+        el.textContent = data.button1 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button1 ? 'on' : 'off'}`;
+      }
+      if (data.button2 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[1];
+        el.textContent = data.button2 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button2 ? 'on' : 'off'}`;
+      }
+      if (data.button3 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[2];
+        el.textContent = data.button3 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button3 ? 'on' : 'off'}`;
+      }
+      if (data.button4 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[3];
+        el.textContent = data.button4 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button4 ? 'on' : 'off'}`;
+      }
+      if (data.button5 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[4];
+        el.textContent = data.button5 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button5 ? 'on' : 'off'}`;
+      }
+      if (data.button6 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[5];
+        el.textContent = data.button6 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.button6 ? 'on' : 'off'}`;
+      }
+      if (data.relay1 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[6];
+        el.textContent = data.relay1 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.relay1 ? 'on' : 'off'}`;
+      }
+      if (data.relay2 !== undefined) {
+        const el = card.querySelectorAll('.status-value')[7];
+        el.textContent = data.relay2 ? 'ON' : 'OFF';
+        el.className = `status-value ${data.relay2 ? 'on' : 'off'}`;
+      }
+      if (data.temperature !== undefined) {
+        const el = card.querySelectorAll('.status-value')[8];
+        el.textContent = data.temperature != null ? data.temperature.toFixed(1) + '°C' : 'N/A';
+      }
+    }
+
+    async function registerDevice() {
+      const deviceId = document.getElementById('reg-deviceId').value.trim();
+      const name = document.getElementById('reg-name').value.trim();
+      const ipAddress = document.getElementById('reg-ip').value.trim();
+      const areaId = document.getElementById('reg-area').value || null;
+      const msgEl = document.getElementById('register-msg');
+
+      if (!deviceId || !ipAddress) {
+        msgEl.innerHTML = '<div class="error-msg">Device ID and IP Address are required</div>';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/admin/devices', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ device_id: deviceId, name, ip_address: ipAddress, area_id: areaId ? parseInt(areaId) : null })
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          msgEl.innerHTML = '<div class="success-msg">' + data.message + '</div>';
+          document.getElementById('reg-deviceId').value = '';
+          document.getElementById('reg-name').value = '';
+          document.getElementById('reg-ip').value = '';
+          loadDevices();
+        } else {
+          msgEl.innerHTML = '<div class="error-msg">' + data.message + '</div>';
+        }
+      } catch (e) {
+        msgEl.innerHTML = '<div class="error-msg">Connection error</div>';
+      }
+    }
+
+    async function toggleRelay(deviceId, relay, state) {
+      try {
+        await fetch(`/api/customer/action_${relay}/${deviceId}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ state })
+        });
+      } catch (e) {}
+    }
+
+    document.getElementById('password').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') login();
+    });
+  </script>
+</body>
+</html>
